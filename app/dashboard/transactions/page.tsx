@@ -1,5 +1,7 @@
 'use client';
 
+import { CryptoRefundPanel } from '@/components/admin/crypto-refund-panel';
+
 import { useState, useEffect, useCallback, useRef, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useAuthStore } from '@/store/authStore';
@@ -62,7 +64,7 @@ function StatusBadge({ status }: { status?: string }) {
       ? { color: '#009F51', borderColor: '#009F51', backgroundColor: '#E1F7EB' } :
     s === 'confirming' || s === 'ongoing' || s === 'onging'
       ? { color: '#339D88', borderColor: '#339D88', backgroundColor: '#EFFEFA' } :
-    s === 'processing'
+    s === 'processing' || s === 'pendingrefund'
       ? { color: '#FFD379', borderColor: '#FFD379', backgroundColor: '#FFD37933' } :
     s === 'pending'
       ? { color: '#D97706', borderColor: '#D97706', backgroundColor: '#FFFBEB' } :
@@ -226,9 +228,10 @@ interface PanelProps {
   txId: string | number;
   product: 'crypto' | 'pay-china' | 'gift-card' | 'conversion' | 'general';
   onClose: () => void;
+  onUpdated: () => void;
 }
 
-function DetailPanel({ txId, product, onClose }: PanelProps) {
+function DetailPanel({ txId, product, onClose, onUpdated }: PanelProps) {
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [acting, setActing] = useState(false);
@@ -249,6 +252,12 @@ function DetailPanel({ txId, product, onClose }: PanelProps) {
       finally { setLoading(false); }
     })();
   }, [txId, product]);
+
+  const refreshCrypto = async () => {
+    const res = await transactionsApi.getSellCryptoOne(txId);
+    if (res.status && res.data) { setData(res.data); onUpdated(); }
+    else throw new Error('Could not refresh transaction.');
+  };
 
   const handleMarkFailed = async () => {
     try { setActing(true); await transactionsApi.reject(txId); onClose(); }
@@ -355,12 +364,15 @@ function DetailPanel({ txId, product, onClose }: PanelProps) {
                       <Avatar name={userName} uid={txId}/>
                       <div>
                         <p className="text-sm font-bold text-gray-900">{userName}</p>
+                        <p className="text-xs text-gray-400">{user.email ?? '—'}</p>
                         <p className="text-xs text-gray-400">ChangPayID: {changpayId}</p>
                       </div>
                     </div>
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M9 18l6-6-6-6"/></svg>
                   </div>
                 )}
+
+                {product === 'crypto' && data?.refund && <CryptoRefundPanel tx={data} onUpdated={refreshCrypto} />}
 
                 {/* ════════ CRYPTO: Crypto Sent + Payout Destination + Transaction Detail ════════ */}
                 {product === 'crypto' && (
@@ -375,6 +387,7 @@ function DetailPanel({ txId, product, onClose }: PanelProps) {
                     </SectionBlock>
                     <SectionBlock title="Transaction Detail">
                       <Row label="Transaction ID" value={dash(data?.reference)} copy/>
+                      <Row label="Transaction date" value={data?.createdAt ? fmtDT(data.createdAt) : '—'}/>
                       <Row label="User ID" value={dash(user?.id)}/>
                       <Row label="Transaction Type" value="Crypto → Cash"/>
                       <Row label="Fee" value={dash(data?.fee)}/>
@@ -511,7 +524,7 @@ function DetailPanel({ txId, product, onClose }: PanelProps) {
         </div>
 
         {/* ── Action buttons ── */}
-        {!loading && (
+        {!loading && product === 'general' && (
           <div className="px-6 py-4 border-t border-gray-100 space-y-2.5">
             {err && <p className="text-xs text-red-500 mb-2">{err}</p>}
             <div className="flex gap-3">
@@ -761,7 +774,7 @@ function TransactionsPageInner() {
   const exportTxCSV = (rows: any[], filename: string) => {
     const headers = ['Txn ID','User','Type','Currency','Amount','Status','Date'];
     const data = rows.map((tx: any) => {
-      const u = tx.user ?? {};
+      const u = tx.user;
       const name = [u.firstName ?? u.first_name, u.lastName ?? u.last_name].filter(Boolean).join(' ') || u.email || '';
       return [tx.reference ?? tx.id, name, tx.type ?? '', tx.currency ?? '', tx.amount ?? '', tx.status ?? '', tx.createdAt ?? ''];
     });
@@ -918,13 +931,13 @@ function TransactionsPageInner() {
                       <StatCard label="Refunds (24h)" value={(cryptoStats as any)?.refunds_24h ?? '—'} loading={loadingCryptoStats}/>
                     </div>
                     <TableShell
-                      headers={['Txn ID','Client Name','Asset','Amount','Confirmations','Rate Lock','Status','Payout','Action']}
+                      headers={['Txn ID','Client','Date','Asset','Amount','Confirmations','Rate Lock','Status','Payout','Action']}
                       loading={loadingCrypto} empty={cryptoTxs.length === 0}
                       from={cryptoPag?.from} to={cryptoPag?.to} total={cryptoPag?.total}
                       page={cryptoPage} lastPage={cryptoPag?.last_page ?? 1} onPage={setCryptoPage}>
                       {cryptoTxs.map(tx => {
-                        const u = (tx as any).user ?? {};
-                        const name = toTitleCase([u.firstName ?? u.first_name, u.lastName ?? u.last_name].filter(Boolean).join(' ')) || u.email || '—';
+                        const u = tx.user;
+                        const name = toTitleCase([u?.firstName, u?.lastName].filter(Boolean).join(' ')) || u?.email || '—';
                         const confs = (tx as any).confirmations;
                         const totalConfs = (tx as any).requiredConfirmations ?? (tx as any).total_confirmations;
                         return (
@@ -933,9 +946,10 @@ function TransactionsPageInner() {
                             <td className="px-4 py-3.5 whitespace-nowrap">
                               <div className="flex items-center gap-2.5">
                                 <Avatar name={name} uid={tx.id}/>
-                                <div><p className="text-sm font-semibold text-gray-900 leading-tight">{name}</p><p className="text-[11px] text-gray-400">{u.changpayId ?? u.changpay_id ?? ''}</p></div>
+                                <div><p className="text-sm font-semibold text-gray-900 leading-tight">{name}</p><p className="text-[11px] text-gray-400">{u?.email ?? u?.changpayId ?? ''}</p></div>
                               </div>
                             </td>
+                            <td className="px-4 py-3.5 text-xs text-gray-500 whitespace-nowrap">{fmtDT(tx.createdAt)}</td>
                             <td className="px-4 py-3.5 text-sm font-semibold text-gray-800 whitespace-nowrap">{tx.cryptoCurrency ?? '—'}</td>
                             <td className="px-4 py-3.5 text-sm text-gray-800 whitespace-nowrap">{tx.cryptoAmount ?? '—'}</td>
                             <td className="px-4 py-3.5 whitespace-nowrap">
@@ -1153,7 +1167,7 @@ function TransactionsPageInner() {
       </main>
 
       {/* Detail panel */}
-      {panel && <DetailPanel txId={panel.id} product={panel.product} onClose={() => setPanel(null)}/>}
+      {panel && <DetailPanel txId={panel.id} product={panel.product} onClose={() => setPanel(null)} onUpdated={() => { void fetchCrypto(cryptoPage, cryptoSearch, cryptoStatus); void fetchCryptoStats(); }}/>}
     </div>
   );
 }

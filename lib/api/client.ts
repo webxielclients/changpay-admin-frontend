@@ -1995,12 +1995,44 @@ export interface TransactionStats {
   failed: number;
 }
 
+export interface RefundSettlementRequest {
+  usdt: string;
+  rate?: string;
+  reason?: string;
+  fee_ngn?: string;
+  destination: 'wallet' | 'bank';
+  provider?: string;
+  bank?: { account_number: string; bank_code: string; account_name: string; bank_name?: string };
+  payment_reference?: string;
+  evidence?: string;
+}
+
+export interface SellCryptoRefund {
+  state: string;
+  providerStatus: string;
+  receivedUsdt: string | null;
+  receiptReference: string | null;
+  receivedAt: string | null;
+  settlementUsdt: string | null;
+  rate: string | null;
+  feeNgn: string | null;
+  amountNgn: string | null;
+  overrideReason: string | null;
+  destination: string | null;
+  provider: string | null;
+  payoutReference: string | null;
+  providerReference: string | null;
+  settledAt: string | null;
+  events: Array<{ id: number; event: string; admin_id: number | null; details: Record<string, unknown>; created_at: string }>;
+}
+
 export interface SellCryptoTransaction {
   reference: string | number;
   id: string | number;
   publicId?: string | null;
   status: string;
-  user?: { id: number; firstName: string; lastName: string; email: string; changpayId: string | null; avatarUrl?: string | null } | null;
+  user?: { publicId?: string; firstName: string; lastName: string; email: string; changpayId: string | null; avatarUrl?: string | null } | null;
+  refund?: SellCryptoRefund | null;
   cryptoCurrency: string;
   cryptoNetwork: string;
   cryptoAmount: string;
@@ -2199,6 +2231,27 @@ export const transactionsApi = {
   getSellCryptoStats: () =>
     authedRequest<{ status: boolean; message: string; data: SellCryptoStats }>(
       '/sell-crypto/stats'
+    ),
+
+  getRefundProviders: () =>
+    authedRequest<{ status: boolean; data: string[] }>('/sell-crypto/refund-providers'),
+
+  receiveRefund: (id: string | number, body: { usdt: string; reference: string }) =>
+    authedRequest<{ status: boolean; data: unknown }>(
+      `/sell-crypto/${requireIdentifier(id, 'sell crypto transaction')}/refund/receive`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+
+  settleRefund: (id: string | number, body: RefundSettlementRequest) =>
+    authedRequest<{ status: boolean; data: unknown }>(
+      `/sell-crypto/${requireIdentifier(id, 'sell crypto transaction')}/refund/settle`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+
+  reconcileRefund: (id: string | number) =>
+    authedRequest<{ status: boolean; data: unknown }>(
+      `/sell-crypto/${requireIdentifier(id, 'sell crypto transaction')}/refund/reconcile`,
+      { method: 'POST' },
     ),
 
   /** GET /sell-crypto/{id} */
